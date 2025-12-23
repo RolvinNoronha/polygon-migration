@@ -88,13 +88,13 @@ def parse_problem_html(html_content):
 def index(request):
     """
     Main view for the problem migration interface. Handles GET and POST requests for migrating problems and test cases
-    between Polygon, the local database, and Azure Blob Storage.
+    between Polygon, the local database, and Google Cloud Storage.
 
     Handles the following POST actions:
         - Fetches and displays problem info from Polygon.
         - Migrates problem data to the database.
         - Migrates test cases to the database.
-        - Migrates test cases to Azure Blob Storage.
+        - Migrates test cases to Google Cloud Storage.
 
     Args:
         request (HttpRequest): The incoming HTTP request.
@@ -122,15 +122,15 @@ def index(request):
     
     if request.method == 'POST':
         polygon_id = request.POST.get('problem_id')
-        migrate_to_azure = request.POST.get('migrate_to_azure')
+        migrate_to_gcs = request.POST.get('migrate_to_gcs')
         migrate_to_db = request.POST.get('migrate_to_db')
         migrate_test_cases_to_db = request.POST.get('migrate_test_cases_to_db')
         difficulty = request.POST.get('difficulty', '')
         selected_tags = request.POST.getlist('tags')  # Get selected tags
         new_tag = request.POST.get('new_tag', '').strip()  # Get new tag input
         
-        logger.debug('POST data: polygon_id=%s, migrate_to_azure=%s, migrate_to_db=%s, migrate_test_cases_to_db=%s, difficulty=%s, selected_tags=%s, new_tag=%s', 
-                    polygon_id, migrate_to_azure, migrate_to_db, migrate_test_cases_to_db, difficulty, selected_tags, new_tag)
+        logger.debug('POST data: polygon_id=%s, migrate_to_gcs=%s, migrate_to_db=%s, migrate_test_cases_to_db=%s, difficulty=%s, selected_tags=%s, new_tag=%s', 
+                    polygon_id, migrate_to_gcs, migrate_to_db, migrate_test_cases_to_db, difficulty, selected_tags, new_tag)
         logger.debug('All POST data: %s', dict(request.POST))
         context['difficulty'] = difficulty
         context['selected_tags'] = selected_tags
@@ -184,63 +184,51 @@ def index(request):
             
             try:
                 with transaction.atomic():
-                    # Handle Azure migration
-                    azure_blob_uploaded = False
-                    azure_blob_problem_id = None
-                    if migrate_to_azure:
-                        logger.info('Azure migration triggered for polygon_id=%s', polygon_id)
+                    # Handle GCS migration
+                    gcs_blob_uploaded = False
+                    gcs_blob_problem_id = None
+                    if migrate_to_gcs:
+                        logger.info('GCS migration triggered for polygon_id=%s', polygon_id)
                         problem_obj = Problem.objects.filter(polygon_id=polygon_id).first()
                         if not problem_obj:
                             logger.warning('Problem with Polygon ID %s not in DB', polygon_id)
-                            context['error'] = f"Problem with Polygon ID {polygon_id} has not been migrated to the database yet. Please migrate the problem to the database first before migrating test cases to Azure."
+                            context['error'] = f"Problem with Polygon ID {polygon_id} has not been migrated to the database yet. Please migrate the problem to the database first before migrating test cases to GCS."
                             return render(request, 'problems/index.html', context)
                         
-                        # Problem exists in database, proceed with Azure migration
-                        logger.info('Problem found in DB, proceeding with Azure migration')
-                        AZURE_STORAGE_ACCOUNT_URL = settings.AZURE_STORAGE_ACCOUNT_URL
-                        AZURE_TENANT_ID = settings.AZURE_TENANT_ID
-                        AZURE_CLIENT_ID = settings.AZURE_CLIENT_ID
-                        AZURE_USERNAME = settings.AZURE_USERNAME
-                        AZURE_PASSWORD = settings.AZURE_PASSWORD
-                        AZURE_CONTAINER_NAME = settings.AZURE_CONTAINER_NAME
+                        # Problem exists in database, proceed with GCS migration
+                        logger.info('Problem found in DB, proceeding with GCS migration')
+                        GCS_BUCKET_NAME = settings.GCS_BUCKET_NAME
                         
-                        # Use the database problem ID for Azure blob naming
+                        # Use the database problem ID for GCS blob naming
                         problem_id = problem_obj.id if problem_obj else None
-                        logger.info('Azure migration params: problem_id=%s, container=%s', problem_id, AZURE_CONTAINER_NAME)
+                        logger.info('GCS migration params: problem_id=%s, bucket=%s', problem_id, GCS_BUCKET_NAME)
                         
-                        # Remove Redis cache for this problem id before Azure migration
+                        # Remove Redis cache for this problem id before GCS migration
                         if problem_obj:
                             api.delete_problem_test_case_cache(problem_id)
                         
                         # Check for custom checker before migration
                         custom_checker_info = api.get_custom_checker_info(polygon_id)
                         if custom_checker_info:
-                            logger.info('Custom checker detected before Azure migration: %s', custom_checker_info)
-                            context['info'] = f"Custom checker '{custom_checker_info['name']}' detected. Will be compiled and uploaded to Azure."
+                            logger.info('Custom checker detected before GCS migration: %s', custom_checker_info)
+                            context['info'] = f"Custom checker '{custom_checker_info['name']}' detected. Will be compiled and uploaded to GCS."
                         
-                        logger.info('Calling migrate_to_azure_blob')
+                        logger.info('Calling migrate_to_gcs')
                         try:
-                            api.migrate_to_azure_blob(
+                            api.migrate_to_gcs(
                                 polygon_id,
-                                AZURE_STORAGE_ACCOUNT_URL,
-                                AZURE_TENANT_ID,
-                                AZURE_CLIENT_ID,
-                                AZURE_USERNAME,
-                                AZURE_PASSWORD,
-                                AZURE_CONTAINER_NAME,
+                                GCS_BUCKET_NAME,
                                 problem_id
                             )
-                            azure_blob_uploaded = True
-                            azure_blob_problem_id = problem_id
+                            gcs_blob_uploaded = True
+                            gcs_blob_problem_id = problem_id
                         except Exception as e:
-                            logger.error('Azure migration failed: %s', e, exc_info=True)
-                            # Compensate: attempt to delete any uploaded blobs if possible (pseudo-code, implement as needed)
-                            # api.delete_azure_blob(problem_id)
-                            context['error'] = f"Azure migration failed: {str(e)}"
+                            logger.error('GCS migration failed: %s', e, exc_info=True)
+                            context['error'] = f"GCS migration failed: {str(e)}"
                             raise
-                        logger.info('Azure migration completed successfully')
+                        logger.info('GCS migration completed successfully')
                         
-                        success_message = "Test cases migrated to Azure Blob Storage successfully."
+                        success_message = "Test cases migrated to Google Cloud Storage successfully."
                         if custom_checker_info:
                             success_message += f" Custom checker '{custom_checker_info['name']}' was also compiled and uploaded."
                         context['success'] = success_message
@@ -258,7 +246,7 @@ def index(request):
 
                     # Fetch all test cases for display
                     all_test_cases = []
-                    if(migrate_to_db or migrate_test_cases_to_db or migrate_to_azure):
+                    if(migrate_to_db or migrate_test_cases_to_db or migrate_to_gcs):
                         all_test_cases=api.get_test_cases_from_redis(polygon_id)
                         if all_test_cases is None:
                             logger.warning('Test cases not found in Redis, fetching from Polygon')
@@ -567,9 +555,9 @@ def index(request):
             except Exception as e:
                 logger.error('Exception in index view: %s', e, exc_info=True)
                 context['error'] = f"Migration failed and all changes have been rolled back. Reason: {str(e)}"
-                # Compensate for Azure: attempt to delete any uploaded blobs if azure_blob_uploaded is True (pseudo-code)
-                if azure_blob_uploaded and azure_blob_problem_id:
-                    api.delete_azure_blob(azure_blob_problem_id)
+                # Compensate for GCS: attempt to delete any uploaded blobs if gcs_blob_uploaded is True (pseudo-code)
+                # if gcs_blob_uploaded and gcs_blob_problem_id:
+                #    api.delete_gcs_blob(gcs_blob_problem_id)
                 # Compensate for Redis: clear any cached test cases if needed
                 api.clear_test_cases_from_redis(polygon_id)
 

@@ -24,7 +24,7 @@
 **Location**: `problems/templates/problems/index.html` (migrate buttons)
 
 **Description**:
-When clicking "Migrate to Azure", the action executes immediately without asking for confirmation. This could lead to accidental data overwrites.
+When clicking "Migrate to GCS", the action executes immediately without asking for confirmation. This could lead to accidental data overwrites.
 
 **Impact**:
 - Users might accidentally overwrite test cases

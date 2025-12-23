@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 class PolygonAPI:
     """
     A service class to interact with the Polygon API.
-    Handles authentication and provides methods to fetch problem data, test cases, and manage migration to Azure.
+    Handles authentication and provides methods to fetch problem data, test cases, and manage migration to GCS.
     """
     API_URL = "https://polygon.codeforces.com/api/"
 
@@ -567,22 +567,17 @@ class PolygonAPI:
             logger.error(f"Error during compilation: {e}")
             return None
 
-    def upload_custom_checker_to_azure(self, problem_id, azure_account_url, azure_tenant_id, azure_client_id, azure_username, azure_password, container_name, db_problem_id=None):
+    def upload_custom_checker_to_gcs(self, problem_id, bucket_name, db_problem_id=None):
         """
-        Fetches, compiles, and uploads custom checker to Azure Blob Storage.
+        Fetches, compiles, and uploads custom checker to Google Cloud Storage.
         
         Args:
             problem_id (str): The Polygon problem ID.
-            azure_account_url (str): Azure Storage Account URL.
-            azure_tenant_id (str): Azure Tenant ID.
-            azure_client_id (str): Azure Client ID.
-            azure_username (str): Azure username.
-            azure_password (str): Azure password.
-            container_name (str): Azure Blob container name.
+            bucket_name (str): Google Cloud Storage bucket name.
             db_problem_id (str, optional): The database problem ID for naming. Defaults to None.
         """
         sys.path.append('.')
-        from problems.AzureTestcase import AzureBlobManager
+        from problems.GCSTestcase import GCSBlobManager
         
         logger.info("Processing custom checker for problem %s", problem_id)
         
@@ -604,14 +599,9 @@ class PolygonAPI:
         
         # Use CUSTOM_CHECKER_DIR from environment if available
         checker_dir = settings.CUSTOM_CHECKER_DIR
-        logger.info("Initializing Azure Blob Manager for custom checker upload")
-        blob_manager = AzureBlobManager(
-            account_url=azure_account_url,
-            tenant_id=azure_tenant_id,
-            client_id=azure_client_id,
-            username=azure_username,
-            password=azure_password
-        )
+        logger.info("Initializing GCS Blob Manager for custom checker upload")
+        # GCS credentials handled by environment variable
+        blob_manager = GCSBlobManager()
         
         if checker_dir:
             if not os.path.exists(checker_dir):
@@ -627,11 +617,9 @@ class PolygonAPI:
                     problem_id_for_naming = db_problem_id if db_problem_id is not None else problem_id
                     blob_name = f"test_cases/{problem_id_for_naming}/custom_checker.cpp"
                                         
-                    blob_client = blob_manager.blob_service_client.get_blob_client(
-                        container=container_name, 
-                        blob=blob_name
-                    )
-                    blob_client.upload_blob(source_code.encode('utf-8'), overwrite=True)
+                    bucket = blob_manager.storage_client.bucket(bucket_name)
+                    blob = bucket.blob(blob_name)
+                    blob.upload_from_string(source_code.encode('utf-8'), content_type='text/plain')
                     logger.info(f"Uploaded custom checker source code to {blob_name}")
                     return
                 except Exception as e:
@@ -651,7 +639,7 @@ class PolygonAPI:
             
             problem_id_for_naming = db_problem_id if db_problem_id is not None else problem_id
             
-            # Use the same OS detection logic for Azure blob name
+            # Use the same OS detection logic for binary name
             if sys.platform.startswith('win'):
                 blob_filename = 'custom_checker.exe'
             else:
@@ -662,15 +650,13 @@ class PolygonAPI:
             logger.info("Uploading custom checker to blob: %s", blob_name)
             
             try:
-                blob_client = blob_manager.blob_service_client.get_blob_client(
-                    container=container_name, 
-                    blob=blob_name
-                )
-                blob_client.upload_blob(binary_data, overwrite=True)
+                bucket = blob_manager.storage_client.bucket(bucket_name)
+                blob = bucket.blob(blob_name)
+                blob.upload_from_string(binary_data, content_type='application/octet-stream')
                 logger.info(f"Successfully uploaded custom checker to {blob_name}")
             except Exception as e:
                 logger.error(f"Error uploading custom checker: {e}")
-                logger.error(f"Container: {container_name}, Blob: {blob_name}")
+                logger.error(f"Container: {bucket_name}, Blob: {blob_name}")
                 logger.error(f"Binary size: {len(binary_data)} bytes")
         else:
             # Fallback to temporary directory if CUSTOM_CHECKER_DIR is not set
@@ -685,11 +671,9 @@ class PolygonAPI:
                         problem_id_for_naming = db_problem_id if db_problem_id is not None else problem_id
                         blob_name = f"test_cases/{problem_id_for_naming}/custom_checker.cpp"
                                             
-                        blob_client = blob_manager.blob_service_client.get_blob_client(
-                            container=container_name, 
-                            blob=blob_name
-                        )
-                        blob_client.upload_blob(source_code.encode('utf-8'), overwrite=True)
+                        bucket = blob_manager.storage_client.bucket(bucket_name)
+                        blob = bucket.blob(blob_name)
+                        blob.upload_from_string(source_code.encode('utf-8'), content_type='text/plain')
                         logger.info(f"Uploaded custom checker source code to {blob_name}")
                         return
                     except Exception as e:
@@ -709,7 +693,7 @@ class PolygonAPI:
                              
                 problem_id_for_naming = db_problem_id if db_problem_id is not None else problem_id
                 
-                # Use the same OS detection logic for Azure blob name
+                # Use the same OS detection logic for binary name
                 if sys.platform.startswith('win'):
                     blob_filename = 'custom_checker.exe'
                 else:
@@ -720,39 +704,32 @@ class PolygonAPI:
                 logger.info("Uploading custom checker to blob: %s", blob_name)
                 
                 try:
-                    blob_client = blob_manager.blob_service_client.get_blob_client(
-                        container=container_name, 
-                        blob=blob_name
-                    )
-                    blob_client.upload_blob(binary_data, overwrite=True)
+                    bucket = blob_manager.storage_client.bucket(bucket_name)
+                    blob = bucket.blob(blob_name)
+                    blob.upload_from_string(binary_data, content_type='application/octet-stream')
                     logger.info(f"Successfully uploaded custom checker to {blob_name}")
                 except Exception as e:
                     logger.error(f"Error uploading custom checker: {e}")
-                    logger.error(f"Container: {container_name}, Blob: {blob_name}")
+                    logger.error(f"Container: {bucket_name}, Blob: {blob_name}")
                     logger.error(f"Binary size: {len(binary_data)} bytes")
 
-    def migrate_to_azure_blob(self, problem_id, azure_account_url, azure_tenant_id, azure_client_id, azure_username, azure_password, container_name, db_problem_id=None, testset='tests'):
+    def migrate_to_gcs(self, problem_id, bucket_name, db_problem_id=None, testset='tests'):
         """
-        Fetches all test cases from Redis (or Polygon as fallback) and uploads them to Azure Blob Storage using AzureBlobManager.
+        Fetches all test cases from Redis (or Polygon as fallback) and uploads them to Google Cloud Storage using GCSBlobManager.
         Each test case's input and output are uploaded as separate blobs.
         Only test cases with both input and output are uploaded.
         Also handles custom checker compilation and upload if present.
 
         Args:
             problem_id (str): The Polygon problem ID.
-            azure_account_url (str): Azure Storage Account URL.
-            azure_tenant_id (str): Azure Tenant ID.
-            azure_client_id (str): Azure Client ID.
-            azure_username (str): Azure username.
-            azure_password (str): Azure password.
-            container_name (str): Azure Blob container name.
+            bucket_name (str): Google Cloud Storage bucket name.
             db_problem_id (str, optional): The database problem ID for naming. Defaults to None.
             testset (str, optional): The testset name. Defaults to 'tests'.
         """
         sys.path.append('.')  # Ensure root dir is in path for import
-        from problems.AzureTestcase import AzureBlobManager
+        from problems.GCSTestcase import GCSBlobManager
 
-        logger.info("Starting migrate_to_azure_blob for problem %s", problem_id)
+        logger.info("Starting migrate_to_gcs for problem %s", problem_id)
 
         # Try to get test cases from Redis first
         test_cases = self.get_test_cases_from_redis(problem_id)
@@ -763,24 +740,19 @@ class PolygonAPI:
             # Store them in Redis for future use
             self.store_test_cases_in_redis(problem_id, test_cases, expiry_hours=0.5)
         else:
-            logger.info('Retrieved test cases from Redis for Azure migration (saved Polygon API call)')
+            logger.info('Retrieved test cases from Redis for GCS migration (saved Polygon API call)')
         
-        logger.info("Retrieved %d test cases for Azure migration", len(test_cases))
+        logger.info("Retrieved %d test cases for GCS migration", len(test_cases))
 
-        blob_manager = AzureBlobManager(
-            account_url=azure_account_url,
-            tenant_id=azure_tenant_id,
-            client_id=azure_client_id,
-            username=azure_username,
-            password=azure_password
-        )
+        # GCS credentials handled by environment variable
+        blob_manager = GCSBlobManager()
 
         problem_id_for_naming = db_problem_id if db_problem_id is not None else problem_id
         logger.info("Using problem_id_for_naming: %s", problem_id_for_naming)
         
         # Delete all test cases before updating the new ones
-        logger.info("Deleting existing test cases from Azure")
-        blob_manager.empty_blob(container_name, problem_id_for_naming)
+        logger.info("Deleting existing test cases from GCS")
+        blob_manager.empty_blob(bucket_name, problem_id_for_naming)
 
         uploaded_count = 0
         for idx, test in enumerate(test_cases, start=1):
@@ -788,27 +760,22 @@ class PolygonAPI:
             output_data = test.get('output', '')
             if input_data and output_data:
                 # Use database problem ID if provided, otherwise fall back to polygon_id
-                blob_manager.upload_test_case(container_name, problem_id_for_naming, idx, input_data, output_data)
+                blob_manager.upload_test_case(bucket_name, problem_id_for_naming, idx, input_data, output_data)
                 uploaded_count += 1
             else:
                 logger.warning(f"Skipping test case #{idx}: missing input or output. input: {repr(input_data[:50] + ('...' if len(input_data) > 50 else ''))}, output: {repr(output_data[:50] + ('...' if len(output_data) > 50 else ''))}")
         
-        logger.info("Uploaded %d test cases to Azure", uploaded_count)
+        logger.info("Uploaded %d test cases to GCS", uploaded_count)
         
         # Handle custom checker if present
         logger.info("Starting custom checker processing for problem %s", problem_id)
-        self.upload_custom_checker_to_azure(
+        self.upload_custom_checker_to_gcs(
             problem_id, 
-            azure_account_url, 
-            azure_tenant_id, 
-            azure_client_id, 
-            azure_username, 
-            azure_password, 
-            container_name, 
+            bucket_name, 
             db_problem_id
         )
         logger.info("Completed custom checker processing for problem %s", problem_id)
-        logger.info("Completed migrate_to_azure_blob for problem %s", problem_id)
+        logger.info("Completed migrate_to_gcs for problem %s", problem_id)
 
     def delete_problem_test_case_cache(self, db_problem_id):
         """
