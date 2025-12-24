@@ -133,7 +133,7 @@ GCS_BUCKET_NAME = os.getenv("GCS_BUCKET_NAME")
 REDIS_HOST = os.getenv("REDIS_HOST")
 REDIS_PORT = os.getenv("REDIS_PORT")
 REDIS_PASSWORD = os.getenv("REDIS_PASSWORD")
-REDIS_SSL = os.getenv("REDIS_SSL")
+REDIS_SSL = os.getenv("REDIS_SSL", 'False') == 'True'
 
 LOGGING = {
     'version': 1,
